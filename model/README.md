@@ -20,7 +20,7 @@ im report
 
 ## Private backup
 
-Everything git does not hold lives in the private Hugging Face dataset `incrediblecrab/llmmm-private-backup`: `raw-data/`, `data/`, `../.artifacts/` (with the recovery bundle), and the git-ignored files in `results/runs/`, `training/` and `../prior-study/data/`. It holds zstd tar parts, one archive per top-level folder split at 2 GB, and a `manifest.tsv` with the SHA-256 of every file; it is not encrypted, so it must stay private. On October 29, 2026 it held 22,261 files in 59 parts (8.2 GB), a full restore from the Hub into an empty folder matched every local file, and the local copies were deleted. `make check`, `make train`, `make text` and recipe-search work need a restore first; `make check-code` does not. `scripts/private_backup.py` does all of it, and nothing else writes to that repository:
+Everything git does not hold lives in the private Hugging Face dataset `incrediblecrab/llmmm-private-backup`: `raw-data/`, `data/`, `../.artifacts/` (with the recovery bundle), and the git-ignored files in `results/runs/`, `training/` and `../prior-study/data/`. It holds zstd tar parts, one archive per top-level folder split at 2 GB, and a `manifest.tsv` with the SHA-256 of every file; it is not encrypted, so it must stay private. On October 29, 2026 it held every file the manifest lists in 59 parts (8.2 GB), a full restore from the Hub into an empty folder matched every local file, and the local copies were deleted. `make check`, `make train`, `make text` and recipe-search work need a restore first; `make check-code` does not. `scripts/private_backup.py` does all of it, and nothing else writes to that repository:
 
 ```bash
 keychain-env run -- .venv/bin/python scripts/private_backup.py restore ..    # download, extract into the repo, check every file; never overwrites
@@ -31,7 +31,20 @@ keychain-env run -- .venv/bin/python scripts/private_backup.py upload        # r
 keychain-env run -- .venv/bin/python scripts/private_backup.py check-remote  # Hub SHA-256 of every file matches local
 ```
 
-`restore` reads the list of folders from the manifest on the Hub, so it needs no local data. `pack` keeps a folder's existing parts when its files and parts still match the manifest, and refuses to run while a backed-up folder is missing locally: restore before packing again. The repository must stay private: the source corpora are third-party data this project does not redistribute.
+`restore` reads the list of folders from the manifest on the Hub, so it needs no local data. `pack` keeps a folder's existing parts when its files and parts still match the manifest, and refuses to run while a backed-up folder is missing locally: restore before packing again. `restore --from DIR` reads the manifest and parts from a folder instead of downloading them. The repository must stay private: the source corpora are third-party data this project does not redistribute.
+
+## Training on Hugging Face Jobs
+
+`cloud/hf_job.py` runs an experiment file on Hugging Face Jobs, so training needs no local corpus. The job clones this repository at the current commit, which must be pushed with a clean tracked tree. It mounts the private backup read-only, pinned to its current revision, and restores the units training needs with `restore --from`. `cloud/hf_train.sh` then runs `im gate` and `im sweep`. The log, every new or changed file under `results/` and `training/`, and a `receipt.json` (commit, backup revision, hardware, failed step) go to the private bucket `incrediblecrab/llmmm-runs`, also when a step fails. Hugging Face mounts both volumes for the launching account, so the job holds no token. Sweeps train on CPU, so the default hardware is `cpu-upgrade`.
+
+```bash
+keychain-env run -- .venv/bin/python -m cloud.hf_job experiments/train-v2-20260909.yaml --dry-run   # print the job, submit nothing
+keychain-env run -- .venv/bin/python -m cloud.hf_job experiments/train-v2-20260909.yaml --flavor cpu-upgrade --timeout 2h
+hf jobs logs <job id>                                                                                # follow it
+hf buckets sync hf://buckets/incrediblecrab/llmmm-runs/<label> <local folder>                        # fetch its outputs
+```
+
+A launch spends the account's prepaid Jobs credit; without credit, Hugging Face refuses it with 402 Payment Required. Outputs land in the bucket, not in `results/`: review a run before copying it into the repository and recording it.
 
 ## The one thing to understand first
 

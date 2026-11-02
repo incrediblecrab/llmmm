@@ -10,7 +10,8 @@ dataset, which must never be made public.
     verify         decompress every local part and compare each file to the manifest
     upload         create the repo private, confirm it is private, upload the parts, delete Hub parts no longer listed
     check-remote   compare the Hub's SHA-256 of every part to the local one
-    restore DIR    download, decompress and extract into DIR without overwriting, then check every file
+    restore DIR    download, decompress and extract into DIR without overwriting, then check every file;
+                   with --from SRC, read the parts from a folder (the backup mounted in a Hugging Face Job)
 
 `restore` takes the list of folders from the manifest on the Hub, so it works with the local copies deleted.
 Run `upload`, `check-remote` and `restore` under `keychain-env run --` so `HF_TOKEN` is set.
@@ -265,18 +266,19 @@ def fetch(staging: str, patterns: list[str], attempts: int = 4) -> Path:
 def restore(args) -> None:
     target = Path(args.directory).resolve()
     with tempfile.TemporaryDirectory(dir=target.parent) as staging:
-        download = fetch(staging, [MANIFEST])
+        download = Path(args.source).resolve() if args.source else fetch(staging, [MANIFEST])
         recorded = by_unit(parse_tsv((download / MANIFEST).read_text()))
         unknown = set(args.unit or ()) - recorded.keys()
         if unknown:
             sys.exit(f"not in the backup: {sorted(unknown)}; units are named like raw-data/01-recipenlg")
         chosen = [unit for unit in sorted(recorded) if not args.unit or unit in args.unit]
-        fetch(staging, [archive_name(unit) + PART for unit in chosen])
+        if not args.source:
+            fetch(staging, [archive_name(unit) + PART for unit in chosen])
         target.mkdir(parents=True, exist_ok=True)
         for unit in chosen:
             parts = parts_of(download, unit)
             if not parts:
-                sys.exit(f"{unit}: no parts on the Hub")
+                sys.exit(f"{unit}: no parts in {args.source}" if args.source else f"{unit}: no parts on the Hub")
             last, procs = decompressed_stream(parts)
             procs.append(subprocess.Popen(["tar", "-xk", "-f", "-", "-C", str(target)], stdin=last.stdout))
             last.stdout.close()
@@ -297,6 +299,8 @@ def main() -> None:
     restoring = commands.add_parser("restore")
     restoring.add_argument("directory")
     restoring.add_argument("--unit", action="append", help="restore only this unit, e.g. raw-data/01-recipenlg")
+    restoring.add_argument("--from", dest="source", help="read the manifest and parts from this folder, e.g. the backup "
+                           "mounted read-only in a Hugging Face Job, instead of downloading them")
     restoring.set_defaults(handler=restore)
     args = parser.parse_args()
     args.handler(args)
