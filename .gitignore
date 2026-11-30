@@ -77,3 +77,7 @@ model/cloud/config.json
 !.env.example
 !.env.template
 !.env.sample
+
+# Agent instruction files stay on the maintainer's machine; they are never published.
+CLAUDE.md
+AGENTS.md
